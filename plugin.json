@@ -1,0 +1,12 @@
+{
+  "name": "openclaw-setup",
+  "description": "OpenClaw 遠端部署工具 — 預裝依賴、配合官方 install.sh、引導至通訊軟體可用，支援 Linux / macOS / WSL",
+  "version": "0.2.0",
+  "skills": [
+    {
+      "name": "install",
+      "description": "透過 SSH 遠端部署 OpenClaw 到目標主機：預裝所有依賴元件，配合官方 install.sh 完成安裝，持續引導直到通訊軟體正常運作",
+      "path": "skills/install/SKILL.md"
+    }
+  ]
+}
