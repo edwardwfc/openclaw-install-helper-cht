@@ -1,8 +1,8 @@
 # OpenClaw Install Helper (繁體中文)
 
-> **OpenClaw 遠端安裝輔助工具** — 透過 SSH 自動預裝依賴、配合官方 install.sh 完成安裝，持續引導直到通訊軟體正常運作。
+> **OpenClaw 遠端安裝輔助工具** — 透過 SSH 自動預裝依賴、配合 OpenClaw 官方自動安裝腳本 (`curl -fsSL https://openclaw.ai/install.sh | bash`) 完成安裝，持續引導直到通訊軟體正常運作。
 >
-> A Claude Code / OpenClaw skill that automates remote OpenClaw deployment via SSH — pre-installs all dependencies, guides through the official install.sh, and continues until messaging apps are fully operational.
+> A Claude Code / OpenClaw skill that automates remote deployment via SSH — pre-installs all dependencies, guides through the OpenClaw official installer (`curl -fsSL https://openclaw.ai/install.sh | bash`), and continues until messaging apps are fully operational.
 
 ## 適用版本 / Compatibility
 
@@ -14,7 +14,7 @@
 
 ## 這是什麼？ / What is this?
 
-幫朋友或同事安裝 OpenClaw 時，最麻煩的不是 `install.sh` 本身，而是：
+OpenClaw 官方提供了一鍵安裝腳本（`curl -fsSL https://openclaw.ai/install.sh | bash`），但幫朋友或同事遠端安裝時，最麻煩的不是這個腳本本身，而是：
 
 - 缺少 Node.js、Homebrew、uv 等依賴元件，安裝中途失敗
 - brew 權限問題、GPG 警告、PATH 設定不對
@@ -22,12 +22,12 @@
 
 這份 Skill 把整個流程自動化成 14 個 Phase，從 SSH 連線到安全收尾一條龍完成。
 
-When helping friends install OpenClaw, the hardest part isn't `install.sh` itself — it's missing dependencies, permission issues, and post-install configuration. This skill automates the entire 14-phase process from SSH connection to security cleanup.
+OpenClaw provides an official one-line installer (`curl -fsSL https://openclaw.ai/install.sh | bash`), but when helping others install remotely, the real challenges are missing dependencies, permission issues, and post-install configuration. This skill automates the entire 14-phase process from SSH connection to security cleanup.
 
 ## 核心功能 / Key Features
 
-1. **預裝依賴** — Node.js 24、Homebrew、uv、17 個 Skill binary，全部在 `install.sh` 之前裝好
-2. **TUI 自動操控** — 透過 tmux send-keys 操控 install.sh 的 TUI 向導，自動處理已知安全選項
+1. **預裝依賴** — Node.js 24、Homebrew、uv、17 個 Skill binary，全部在 OpenClaw 官方安裝腳本之前裝好
+2. **TUI 自動操控** — 透過 tmux send-keys 操控 OpenClaw 安裝腳本的 TUI 向導，自動處理已知安全選項
 3. **安裝後引導** — Telegram 配對、群組規則設定、Agent 身份（SOUL.md / IDENTITY.md）建立
 4. **安全收尾** — 移除臨時 sudo 權限、鎖定設定檔、清理暫存腳本、提醒改密碼
 
@@ -65,7 +65,7 @@ Skill 會自動：
 2. 偵測作業系統（Linux / macOS / WSL）
 3. 建立 tmux 直播 session
 4. 安裝所有依賴元件
-5. 執行官方 install.sh 並操控 TUI
+5. 執行 OpenClaw 官方安裝腳本並操控 TUI
 6. 完成 Telegram 配對及群組規則
 7. 建立 Agent 身份
 8. 安全收尾
@@ -78,7 +78,7 @@ Skill 會自動：
 |---|---|---|
 | 1 | SSH 連線 + tmux 直播準備 | 半自動 |
 | 2 | **基礎環境安裝（核心）** | 全自動 |
-| 3 | install.sh + TUI 向導 | 半自動 |
+| 3 | OpenClaw 官方安裝腳本 + TUI 向導 | 半自動 |
 | 4 | Onboard 補充設定 | 條件觸發 |
 | 5 | Telegram Bot 配對 | 半自動 |
 | 6 | Gateway 啟動確認 | 全自動 |
