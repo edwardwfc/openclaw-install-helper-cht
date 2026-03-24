@@ -129,4 +129,4 @@ openclaw-install-helper-cht/
 
 ---
 
-Made with Claude Code & OpenClaw 🥐
+Made with Claude Code & OpenClaw
