@@ -53,12 +53,20 @@ clawhub install openclaw-install-helper-cht
 
 ## 使用方式 / Usage
 
-在 Claude Code 或 OpenClaw 中執行：
+在 Claude Code 中，用以下指令呼叫 Skill：
 
 ```
-/install user@192.168.1.100
-/install user@192.168.1.100:2222
+/openclaw-setup:install user@192.168.1.100
+/openclaw-setup:install user@192.168.1.100:2222
 ```
+
+或者直接用自然語言告訴 AI 助手：
+
+```
+幫我用 SSH 安裝 OpenClaw 到 user@192.168.1.100
+```
+
+AI 助手會自動讀取本 Skill 的 14 Phase 流程，逐步引導完成安裝。
 
 Skill 會自動：
 1. SSH 連入目標主機
