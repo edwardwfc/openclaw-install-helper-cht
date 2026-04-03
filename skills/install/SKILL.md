@@ -9,7 +9,7 @@ arguments:
 
 # OpenClaw 遠端安裝 Skill
 
-> **適用版本：** OpenClaw 2026.3.23-1
+> **適用版本：** OpenClaw 2026.4.1
 > **相容平台：** Claude Code、OpenClaw
 > **支援系統：** Linux（Ubuntu/Debian）、macOS、WSL
 
@@ -58,6 +58,97 @@ arguments:
 ```
 
 確認操作者已通知目標用戶並準備就緒後，才繼續執行。
+
+---
+
+## Phase 0：網絡連通性排查（無法直連時的打洞方案）
+
+> **大多數情況跳過此 Phase。** 只有當 Phase 1.1 SSH 連線失敗、或操作者事先告知目標主機在不同網絡時才需要。
+
+### 常見無法直連的場景
+
+| 場景 | 原因 | 解決方案 |
+|---|---|---|
+| 操作主機和目標主機在不同 LAN | 路由器 NAT 阻隔 | Tailscale / ZeroTier 打洞 |
+| 目標是 VM（如 Virtual Buddy / UTM） | VM 使用 NAT 網絡，外部無法直達 | SSH port forwarding（host → VM） |
+| 公司 / 校園網絡 | 防火牆封鎖 SSH | Tailscale 或 VPN |
+| 跨國部署 | 延遲高、可能被 ISP 封鎖 | Tailscale + SSH KeepAlive |
+
+### 方案 A：Tailscale 打洞（推薦，最簡單）
+
+[Tailscale](https://tailscale.com) 是免費的 mesh VPN，安裝後自動建立加密隧道，不需要開放任何 port。
+
+**步驟 1：雙方安裝 Tailscale**
+
+操作主機（本機）：
+```bash
+# Ubuntu/Debian
+curl -fsSL https://tailscale.com/install.sh | sh
+sudo tailscale up
+```
+
+目標主機（或目標主機的物理 host）：
+```bash
+# Ubuntu/Debian
+curl -fsSL https://tailscale.com/install.sh | sh
+sudo tailscale up
+
+# macOS（用 Homebrew 或從 Mac App Store 安裝）
+brew install --cask tailscale
+# 打開 Tailscale app → 登入帳號
+```
+
+**步驟 2：確認 Tailscale IP**
+
+```bash
+tailscale ip -4    # 查看本機 Tailscale IP（100.x.x.x）
+tailscale status   # 查看所有已連線裝置
+```
+
+**步驟 3：測試連線**
+
+```bash
+ping <目標 Tailscale IP>
+ssh <user>@<目標 Tailscale IP>
+```
+
+### 方案 B：SSH Port Forwarding（目標是 VM 時）
+
+當目標是 VM（如 macOS VM in Virtual Buddy），VM 使用 NAT 無法從外部直達。
+需要在 VM 的物理 host 做 SSH port forwarding。
+
+**場景示意：**
+```
+操作主機 (Ubuntu VM, 100.x.x.x)
+  → Tailscale
+    → 目標物理 host (MacBook, 100.y.y.y)
+      → SSH port forwarding (port 2222 → VM:22)
+        → 目標 VM (macOS VM, 192.168.64.x:22)
+```
+
+**在目標物理 host 上設定 port forwarding（需要目標用戶操作）：**
+```bash
+# 在 MacBook（物理 host）上執行，將 port 2222 轉發到 VM 的 SSH
+ssh -N -L 0.0.0.0:2222:localhost:22 <vm_user>@<vm_local_ip>
+# 例如：ssh -N -L 0.0.0.0:2222:localhost:22 minnievm@192.168.64.3
+```
+
+**操作主機 SSH 指令格式（經 Tailscale + port forwarding）：**
+```bash
+sshpass -p "<密碼>" ssh -o StrictHostKeyChecking=no <vm_user>@<host_tailscale_ip> -p 2222 "<指令>"
+# 例如：sshpass -p "1234" ssh -o StrictHostKeyChecking=no minnievm@100.77.133.87 -p 2222 "echo hello"
+```
+
+> **⚠️ VM 內的 Tailscale：** 如果 VM 使用 NAT 網絡（Virtual Buddy / UTM 預設），VM 內裝 Tailscale 可能無法正常打洞。
+> 此時應在 **物理 host** 裝 Tailscale，再做 port forwarding 到 VM。
+
+### 方案 C：其他 VPN / 隧道
+
+如操作者有現成 VPN（WireGuard、OpenVPN 等），確認雙方在同一 VPN 內，取得目標 VPN IP 後即可直連。
+
+### 確認連通後繼續
+
+無論使用哪個方案，確認 SSH 連線成功後，將連線資訊記錄下來（IP、port、用戶名），後續所有 Phase 使用此資訊。
 
 ---
 
@@ -243,6 +334,16 @@ OS 類型已於 Phase 1.2 偵測完畢，直接按 OS_TYPE 安裝依賴。
 - **Linux / WSL**：Phase 2 起所有指令透過 tmux send-keys 執行（直播已開始）
 - **macOS**：Phase 2.1–2.4 改為直接 SSH 執行（tmux 尚未安裝），Phase 2.4M 裝好 tmux 後才切換至 tmux 直播
 
+**⚠️ macOS 執行順序不同：** macOS 的 Node.js 透過 `brew install node@24` 安裝，因此必須先裝 Homebrew 再裝 Node。
+macOS 實際順序為：**2.1 → 2.2 → 2.4（brew）→ 2.3（node）→ 2.4M（tmux）→ 2.5 → 2.6 → 2.7**
+
+**⚠️ macOS brew PATH：** macOS arm64 的 Homebrew 安裝在 `/opt/homebrew/bin/`，SSH non-login shell 不會自動載入 `.zprofile`。
+macOS 所有直接 SSH 指令（Phase 2.1–2.4）都必須在指令前加上：
+```bash
+export PATH="/opt/homebrew/bin:$PATH"
+```
+Phase 2.4M 開始使用 tmux 後，在 tmux session 內先執行一次 `export PATH="/opt/homebrew/bin:$PATH"` 即可。
+
 **重要：每個步驟的腳本最後一行必須包含 sentinel echo，缺少此行等待迴圈永遠不會結束。**
 
 ### 2.1 系統更新 + 確保 curl 存在
@@ -324,9 +425,10 @@ WSL 額外提示（直接 send-keys）：
 if [[ "$(uname -r)" =~ [Mm]icrosoft ]] && ! systemctl is-system-running &>/dev/null; then echo "⚠️ WSL 未啟用 systemd，建議在 /etc/wsl.conf 加入 [boot] systemd=true 後重啟 WSL"; fi && echo __DONE_2_3C_OK__
 ```
 
-#### macOS（直接 send-keys）
+#### macOS（直接 SSH 執行，⚠️ 必須先完成 2.4 安裝 Homebrew）
 ```bash
-brew install node@24 git && brew link --overwrite node@24 && echo __DONE_2_3M_OK__
+sshpass -p "<密碼>" ssh <user>@<host> -p <port> \
+  "export PATH=\"/opt/homebrew/bin:\$PATH\" && brew install node@24 git && brew link --overwrite node@24 && echo __DONE_2_3M_OK__"
 ```
 
 ### 2.4 安裝 Homebrew
@@ -372,13 +474,15 @@ echo __DONE_2_4_OK__
 
 macOS 限定：裝完 brew 後補裝 tmux 並更新（直接 SSH 執行，非 tmux）：
 ```bash
-sshpass -p "<密碼>" ssh <user>@<host> -p <port> "brew install tmux && brew update && brew upgrade && echo '✅ tmux 已安裝'"
+sshpass -p "<密碼>" ssh <user>@<host> -p <port> \
+  "export PATH=\"/opt/homebrew/bin:\$PATH\" && brew install tmux && brew update && brew upgrade && echo '✅ tmux 已安裝'"
 ```
 
 macOS 限定：補裝完成後，啟動 tmux session（與 Linux 1.5 同步邏輯）：
+**⚠️ macOS 用完整路徑 `/opt/homebrew/bin/tmux`，因為 SSH non-login shell 未載入 brew PATH。**
 ```bash
 sshpass -p "<密碼>" ssh <user>@<host> -p <port> \
-  "tmux kill-session -t openclaw-install 2>/dev/null; tmux new-session -d -s openclaw-install && tmux set-option -g mouse on && echo '✅ session 已啟動（滑鼠滾動已開啟）'"
+  "/opt/homebrew/bin/tmux kill-session -t openclaw-install 2>/dev/null; /opt/homebrew/bin/tmux new-session -d -s openclaw-install && /opt/homebrew/bin/tmux set-option -g mouse on && echo '✅ session 已啟動（滑鼠滾動已開啟）'"
 ```
 
 然後向操作者顯示直播邀請：
@@ -386,11 +490,12 @@ sshpass -p "<密碼>" ssh <user>@<host> -p <port> \
 📺 macOS tmux 直播現已啟動！
 
 目標用戶（在自己的電腦另開一個終端）：
-  tmux attach -t openclaw-install -r     ← 唯讀，旁觀用
+  /opt/homebrew/bin/tmux attach -t openclaw-install -r     ← 唯讀，旁觀用
+  （或 tmux attach -t openclaw-install -r，如果 brew 已在 PATH）
 
 操作者：
   ssh <user>@<host> -p <port>
-  tmux attach -t openclaw-install        ← 有控制權
+  /opt/homebrew/bin/tmux attach -t openclaw-install        ← 有控制權
 
 請雙方加入後，告訴我可以繼續。
 ```
@@ -609,9 +714,11 @@ sshpass -p "<密碼>" ssh <user>@<host> -p <port> \
 20. TUI 對話介面 → 等待畫面出現後，按 **Ctrl+C** 或 **q** 退出 TUI（完成首次啟動即可）
 21. Onboarding complete → 確認畫面顯示 `Onboarding complete`
 
-#### 預設 Skills 安裝清單（17 個）
+#### 預設 Skills 安裝清單（全平台 21 個 + macOS 額外 7 個）
 
 以下 Skills 為預設安裝項目，確保代理上線時有基本功能。
+- **全平台（Linux / macOS / WSL）：21 個**
+- **macOS 額外：+7 個（共 28 個）**
 
 **⏸ 安裝前提醒目標用戶**：部分 Skills 需要 API Key 或帳號設定（見下方標註），
 建議目標用戶提前準備好所需的 API Key / 帳號。
@@ -625,8 +732,10 @@ sshpass -p "<密碼>" ssh <user>@<host> -p <port> \
 | 🎤 **openai-whisper** | 語音轉文字 | brew | 本地執行 OpenAI Whisper 模型，將音頻轉文字（支援多語言），完全離線 |
 | 📄 **nano-pdf** | PDF 編輯 | uv | 用自然語言指令編輯 PDF（改標題、修錯字等），不需要 PDF 編輯器 |
 | 📰 **blogwatcher** | RSS 監察 | go install | 監控 blog/RSS/Atom feed，偵測新文章，管理追蹤清單 |
-| 🎬 **video-frames** | 影片截圖 | brew (ffmpeg) | 用 ffmpeg 從影片指定時間點提取畫面（JPG/PNG） |
+| 📸 **camsnap** | 鏡頭截圖 | brew | 用鏡頭拍攝截圖（arm64 限定，Linux x86_64 自動跳過） |
 | 🌊 **songsee** | 音頻視覺化 | brew | 將音頻生成頻譜圖（spectrogram）等視覺化圖表 |
+| 📊 **model-usage** | 模型用量統計 | — | 查看各 AI 模型的 token 用量和費用統計 |
+| 📋 **session-logs** | Session 日誌 | — | 查看和管理 agent session 歷史記錄 |
 
 ##### 需要 API Key / 帳號（⚠️ 目標用戶需提前準備）
 
@@ -642,6 +751,8 @@ sshpass -p "<密碼>" ssh <user>@<host> -p <port> \
 | 🐦 **xurl** | Twitter/X API | X API 帳號 + OAuth 授權（設定在 `~/.xurl`） | 發推/回覆/搜索/管理粉絲/發 DM/上傳媒體，全部 JSON 輸出 |
 | 📍 **goplaces** | Google 地圖 | `GOOGLE_PLACES_API_KEY` | 搜索地點、取得詳情、查評論，支援篩選評分/價格/營業狀態 |
 | 📱 **wacli** | WhatsApp | WhatsApp 帳號（QR code 登入） | 發送訊息/檔案、搜索歷史、備份對話，用手機掃 QR 登入 |
+| 🐙 **github** | GitHub CLI | GitHub 帳號（`gh auth login`） | 管理 repo、PR、issues，瀏覽 GitHub 內容 |
+| 🐛 **gh-issues** | GitHub Issues | GitHub 帳號（同 github skill） | 專注 GitHub Issues 管理：建立、搜索、指派、標籤 |
 
 ##### 目標用戶準備清單（安裝前可先發給對方）
 
@@ -665,20 +776,35 @@ sshpass -p "<密碼>" ssh <user>@<host> -p <port> \
 沒有準備也沒問題，Skill 裝完之後隨時可以補設定。
 ```
 
-##### 非預設 Skills（不自動勾選，操作者或目標用戶有需要才安裝）
+##### macOS 額外預設 Skills（+7 個，macOS TUI 自動出現）
+
+以下 Skills 只在 macOS TUI 向導中出現，勾選安裝即可。
 
 | Skill | 功能 | 需要準備 | 說明 |
 |---|---|---|---|
 | 🔐 **1password** | 密碼管理 | 1Password 帳號 + 桌面 App | 透過 `op` CLI 管理密碼和秘密，需要 1Password 桌面 App 解鎖配對 |
+| 📝 **apple-notes** | Apple 備忘錄 | macOS 登入 iCloud | 讀取、搜索、建立 Apple Notes |
+| ⏰ **apple-reminders** | Apple 提醒事項 | macOS 登入 iCloud | 管理 Apple Reminders 清單和項目 |
+| 💬 **imsg** | iMessage | macOS 登入 iMessage | 收發 iMessage 訊息 |
+| 👀 **peekaboo** | 螢幕截圖 | 無需 API Key | 擷取 macOS 螢幕畫面 |
+| 🔊 **sag** | 文字轉語音 | `ELEVENLABS_API_KEY` | 用 ElevenLabs API 將文字轉語音，支援多種聲音/情感/SSML |
+| ✅ **things-mac** | Things 待辦 | Things 3 App（macOS） | 管理 Things 3 待辦清單 |
+
+##### 非預設 Skills（不自動勾選，操作者或目標用戶有需要才安裝）
+
+| Skill | 功能 | 需要準備 | 說明 |
+|---|---|---|---|
 | 🫐 **blucli** | Bluesound 音響 | 無需 API Key | 控制 Bluesound/NAD 音響播放器（播放/音量/分組/TuneIn 電台） |
 | 🛌 **eightctl** | Eight Sleep 床墊 | Eight Sleep 帳號密碼 | 控制智能床墊（溫度/鬧鐘/排程/底座位置） |
 | 💡 **openhue** | Philips Hue 燈 | Philips Hue Bridge（同一網路） | 控制智能燈（開關/亮度/色溫/顏色/場景），首次需按 Bridge 按鈕配對 |
 | 🛵 **ordercli** | Foodora 外賣 | Foodora 帳號密碼 | 查看過往訂單、追蹤送餐、重新下單（歐洲限定） |
-| 🔊 **sag** | 文字轉語音 | `ELEVENLABS_API_KEY` | 用 ElevenLabs API 將文字轉語音，支援多種聲音/情感/SSML |
 | 🔊 **sonoscli** | Sonos 音響 | 本地網路有 Sonos 喇叭 | 控制 Sonos 喇叭（播放/音量/分組/收藏/Spotify 搜索） |
 
 Skills 安裝時用空白鍵 (Space) 逐個勾選 ◻→☑，全部勾選後 Enter 確認。
 如果操作者有額外要求，在勾選前暫停詢問。
+
+**⚠️ TUI 導航注意：不要使用 Home / End 鍵！** End 鍵不是跳到最後一個選項，而是選中當前項目進入 sub-menu。
+請用 **Down × N** 逐個移動到目標選項，用 **Space** 勾選/取消，用 **Enter** 確認完成。
 
 #### Search Provider 選擇（步驟 11-12 詳細說明）
 
@@ -1139,6 +1265,7 @@ brew tap xdevplatform/tap
 | gemini | `brew install gemini-cli` |
 | openai-whisper | `brew install openai-whisper` |
 | himalaya | `brew install himalaya` |
+| camsnap | `brew install camsnap`（arm64 限定，x86_64 跳過） |
 | video-frames | `brew install ffmpeg` |
 | wacli | `brew install steipete/tap/wacli` |
 | gifgrep | `brew install steipete/tap/gifgrep` |
@@ -1148,6 +1275,9 @@ brew tap xdevplatform/tap
 | summarize | ⚠️ Linux 不支援 brew，改用 `npm install -g @steipete/summarize` |
 | obsidian | `brew install yakitrak/yakitrak/obsidian-cli` |
 | xurl | `brew install --cask xdevplatform/tap/xurl` |
+
+**⚠️ macOS brew 指令注意：** 如果直接 SSH 執行（非 tmux），記得加 `export PATH="/opt/homebrew/bin:$PATH"` 前綴。
+Linux 用 `eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"`。
 
 ```bash
 sshpass -p "<密碼>" ssh <user>@<host> -p <port> \
@@ -1506,7 +1636,32 @@ sshpass -p "<密碼>" ssh <user>@<host> -p <port> \
   "tmux kill-session -t openclaw-install 2>/dev/null && echo '✅ tmux session 已終止'"
 ```
 
-### 13.5 提醒目標用戶安全收尾
+### 13.5 斷開 Tailscale / Port Forwarding（如使用 Phase 0 打洞方案）
+
+如果安裝過程使用了 Tailscale 或 SSH port forwarding，安裝完成後應清理：
+
+**操作主機（本機）斷開 Tailscale：**
+```bash
+# 如不再需要遠端存取目標主機，可斷開 Tailscale（不會影響本機其他 Tailscale 連線）
+# 注意：斷開後無法再 SSH 到目標主機，確認所有收尾已完成
+sudo tailscale down    # 斷開 Tailscale（保留帳號，下次 tailscale up 即恢復）
+```
+
+**目標物理 host 清理 port forwarding：**
+```
+⚠️ 請通知目標用戶（或操作 host 的人）：
+  1. 找到之前執行的 SSH port forwarding 指令（ssh -N -L ...）
+  2. 按 Ctrl+C 終止，或找到 PID 後 kill：
+     ps aux | grep 'ssh -N -L' | grep -v grep
+     kill <PID>
+  3. 如不再需要遠端存取 VM，可選擇關閉 Tailscale：
+     macOS：點選選單列 Tailscale 圖示 → Disconnect
+     或終端機：tailscale down（如用 CLI 安裝）
+```
+
+> **提示：** 如操作者之後仍需遠端維護目標主機，可保留 Tailscale 連線，只斷開 port forwarding。
+
+### 13.6 提醒目標用戶安全收尾
 
 向操作者顯示以下訊息，請操作者轉達給目標用戶：
 
@@ -1520,6 +1675,10 @@ sshpass -p "<密碼>" ssh <user>@<host> -p <port> \
    sudo nano /etc/ssh/sshd_config
    → 將 PasswordAuthentication 改為 no
    → sudo systemctl restart ssh
+
+3.（如使用了 Tailscale）決定是否保留 Tailscale：
+   • 保留 → 之後操作者可遠端維護
+   • 斷開 → macOS 選單列 Tailscale → Disconnect
 
 完成後告訴我，我會進行最後測試。
 ```
