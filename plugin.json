@@ -1,7 +1,7 @@
 {
   "name": "openclaw-setup",
   "description": "OpenClaw 遠端部署工具 — 預裝依賴、配合官方 install.sh、引導至通訊軟體可用，支援 Linux / macOS / WSL",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "skills": [
     {
       "name": "install",

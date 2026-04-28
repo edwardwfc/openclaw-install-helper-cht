@@ -337,12 +337,16 @@ OS 類型已於 Phase 1.2 偵測完畢，直接按 OS_TYPE 安裝依賴。
 **⚠️ macOS 執行順序不同：** macOS 的 Node.js 透過 `brew install node@24` 安裝，因此必須先裝 Homebrew 再裝 Node。
 macOS 實際順序為：**2.1 → 2.2 → 2.4（brew）→ 2.3（node）→ 2.4M（tmux）→ 2.5 → 2.6 → 2.7**
 
-**⚠️ macOS brew PATH：** macOS arm64 的 Homebrew 安裝在 `/opt/homebrew/bin/`，SSH non-login shell 不會自動載入 `.zprofile`。
-macOS 所有直接 SSH 指令（Phase 2.1–2.4）都必須在指令前加上：
+**⚠️ macOS brew PATH（v0.3.1：支援 Intel + ARM）：** Homebrew 安裝路徑因 CPU 架構而異：
+- **Apple Silicon (arm64)：** `/opt/homebrew/bin/`
+- **Intel Mac (x86_64)：** `/usr/local/bin/`
+
+SSH non-login shell 不會自動載入 `.zprofile`。所有直接 SSH 指令（Phase 2.1–2.4）都必須先偵測架構再 export PATH：
 ```bash
-export PATH="/opt/homebrew/bin:$PATH"
+BREW_PREFIX=$(/usr/bin/uname -m | grep -q arm64 && echo /opt/homebrew || echo /usr/local)
+export PATH="$BREW_PREFIX/bin:$PATH"
 ```
-Phase 2.4M 開始使用 tmux 後，在 tmux session 內先執行一次 `export PATH="/opt/homebrew/bin:$PATH"` 即可。
+Phase 2.4M 開始使用 tmux 後，在 tmux session 內先執行一次以上兩行即可。
 
 **重要：每個步驟的腳本最後一行必須包含 sentinel echo，缺少此行等待迴圈永遠不會結束。**
 
@@ -428,7 +432,7 @@ if [[ "$(uname -r)" =~ [Mm]icrosoft ]] && ! systemctl is-system-running &>/dev/n
 #### macOS（直接 SSH 執行，⚠️ 必須先完成 2.4 安裝 Homebrew）
 ```bash
 sshpass -p "<密碼>" ssh <user>@<host> -p <port> \
-  "export PATH=\"/opt/homebrew/bin:\$PATH\" && brew install node@24 git && brew link --overwrite node@24 && echo __DONE_2_3M_OK__"
+  "BREW_PREFIX=\$(/usr/bin/uname -m | grep -q arm64 && echo /opt/homebrew || echo /usr/local) && export PATH=\"\$BREW_PREFIX/bin:\$PATH\" && brew install node@24 git && brew link --overwrite node@24 && echo __DONE_2_3M_OK__"
 ```
 
 ### 2.4 安裝 Homebrew
@@ -475,27 +479,29 @@ echo __DONE_2_4_OK__
 macOS 限定：裝完 brew 後補裝 tmux 並更新（直接 SSH 執行，非 tmux）：
 ```bash
 sshpass -p "<密碼>" ssh <user>@<host> -p <port> \
-  "export PATH=\"/opt/homebrew/bin:\$PATH\" && brew install tmux && brew update && brew upgrade && echo '✅ tmux 已安裝'"
+  "BREW_PREFIX=\$(/usr/bin/uname -m | grep -q arm64 && echo /opt/homebrew || echo /usr/local) && export PATH=\"\$BREW_PREFIX/bin:\$PATH\" && brew install tmux && brew update && brew upgrade && echo '✅ tmux 已安裝'"
 ```
 
 macOS 限定：補裝完成後，啟動 tmux session（與 Linux 1.5 同步邏輯）：
-**⚠️ macOS 用完整路徑 `/opt/homebrew/bin/tmux`，因為 SSH non-login shell 未載入 brew PATH。**
+**⚠️ macOS 用完整路徑啟動 tmux，因為 SSH non-login shell 未載入 brew PATH。路徑因架構而異（arm64: `/opt/homebrew/bin/tmux`，x86_64: `/usr/local/bin/tmux`），下方指令會自動偵測。**
 ```bash
 sshpass -p "<密碼>" ssh <user>@<host> -p <port> \
-  "/opt/homebrew/bin/tmux kill-session -t openclaw-install 2>/dev/null; /opt/homebrew/bin/tmux new-session -d -s openclaw-install && /opt/homebrew/bin/tmux set-option -g mouse on && echo '✅ session 已啟動（滑鼠滾動已開啟）'"
+  "BREW_PREFIX=\$(/usr/bin/uname -m | grep -q arm64 && echo /opt/homebrew || echo /usr/local) && \$BREW_PREFIX/bin/tmux kill-session -t openclaw-install 2>/dev/null; \$BREW_PREFIX/bin/tmux new-session -d -s openclaw-install && \$BREW_PREFIX/bin/tmux set-option -g mouse on && echo '✅ session 已啟動（滑鼠滾動已開啟）'"
 ```
 
-然後向操作者顯示直播邀請：
+然後向操作者顯示直播邀請（依目標主機架構選擇 attach 路徑）：
 ```
 📺 macOS tmux 直播現已啟動！
 
 目標用戶（在自己的電腦另開一個終端）：
-  /opt/homebrew/bin/tmux attach -t openclaw-install -r     ← 唯讀，旁觀用
+  Apple Silicon (arm64)：  /opt/homebrew/bin/tmux attach -t openclaw-install -r     ← 唯讀，旁觀用
+  Intel Mac (x86_64)：     /usr/local/bin/tmux attach -t openclaw-install -r        ← 唯讀，旁觀用
   （或 tmux attach -t openclaw-install -r，如果 brew 已在 PATH）
 
 操作者：
   ssh <user>@<host> -p <port>
-  /opt/homebrew/bin/tmux attach -t openclaw-install        ← 有控制權
+  Apple Silicon (arm64)：  /opt/homebrew/bin/tmux attach -t openclaw-install        ← 有控制權
+  Intel Mac (x86_64)：     /usr/local/bin/tmux attach -t openclaw-install           ← 有控制權
 
 請雙方加入後，告訴我可以繼續。
 ```
@@ -732,7 +738,7 @@ sshpass -p "<密碼>" ssh <user>@<host> -p <port> \
 | 🎤 **openai-whisper** | 語音轉文字 | brew | 本地執行 OpenAI Whisper 模型，將音頻轉文字（支援多語言），完全離線 |
 | 📄 **nano-pdf** | PDF 編輯 | uv | 用自然語言指令編輯 PDF（改標題、修錯字等），不需要 PDF 編輯器 |
 | 📰 **blogwatcher** | RSS 監察 | go install | 監控 blog/RSS/Atom feed，偵測新文章，管理追蹤清單 |
-| 📸 **camsnap** | 鏡頭截圖 | brew | 用鏡頭拍攝截圖（arm64 限定，Linux x86_64 自動跳過） |
+| 📸 **camsnap** | 鏡頭截圖 | brew | 用鏡頭拍攝截圖（arm64 限定，非 arm64 平台自動跳過：Linux x86_64、Intel Mac x86_64） |
 | 🌊 **songsee** | 音頻視覺化 | brew | 將音頻生成頻譜圖（spectrogram）等視覺化圖表 |
 | 📊 **model-usage** | 模型用量統計 | — | 查看各 AI 模型的 token 用量和費用統計 |
 | 📋 **session-logs** | Session 日誌 | — | 查看和管理 agent session 歷史記錄 |
@@ -1265,7 +1271,7 @@ brew tap xdevplatform/tap
 | gemini | `brew install gemini-cli` |
 | openai-whisper | `brew install openai-whisper` |
 | himalaya | `brew install himalaya` |
-| camsnap | `brew install camsnap`（arm64 限定，x86_64 跳過） |
+| camsnap | `brew install camsnap`（arm64 限定，非 arm64 跳過：Linux x86_64、Intel Mac x86_64）|
 | video-frames | `brew install ffmpeg` |
 | wacli | `brew install steipete/tap/wacli` |
 | gifgrep | `brew install steipete/tap/gifgrep` |
@@ -1276,7 +1282,11 @@ brew tap xdevplatform/tap
 | obsidian | `brew install yakitrak/yakitrak/obsidian-cli` |
 | xurl | `brew install --cask xdevplatform/tap/xurl` |
 
-**⚠️ macOS brew 指令注意：** 如果直接 SSH 執行（非 tmux），記得加 `export PATH="/opt/homebrew/bin:$PATH"` 前綴。
+**⚠️ macOS brew 指令注意：** 如果直接 SSH 執行（非 tmux），記得加架構偵測前綴：
+```bash
+BREW_PREFIX=$(/usr/bin/uname -m | grep -q arm64 && echo /opt/homebrew || echo /usr/local)
+export PATH="$BREW_PREFIX/bin:$PATH"
+```
 Linux 用 `eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"`。
 
 ```bash
