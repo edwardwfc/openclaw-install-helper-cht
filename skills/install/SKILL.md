@@ -267,6 +267,60 @@ sshpass -p "<密碼>" ssh <user>@<host> -p <port> "bash /tmp/oc_detect_os.sh"
 
 記錄 OS_TYPE，後續所有 Phase 按此分支處理。向操作者報告偵測結果。
 
+### 1.2M macOS VM 環境預檢（macOS 限定）
+
+**僅當 OS_TYPE=macos 時執行。** macOS 目標通常係 VM，顯示和瀏覽器環境直接影響後續 OAuth 認證，必須在繼續前確認。
+
+#### 偵測 VM 軟件及解析度
+
+```bash
+sshpass -p "<密碼>" ssh <user>@<host> -p <port> \
+  'echo "=== VM 偵測 ===" && \
+   ioreg -l 2>/dev/null | grep -iE "vmware|parallels|qemu|utm" | head -3 || echo "NO_VM_FOUND"; \
+   echo "=== 顯示解析度 ===" && \
+   system_profiler SPDisplaysDataType 2>/dev/null | grep -iE "resolution|1024|1280|1920" | head -3; \
+   echo "=== 網絡測試 ===" && \
+   curl -s --max-time 5 https://example.com > /dev/null && echo "NET_OK" || echo "NET_FAIL"'
+```
+
+根據偵測結果向操作者展示報告：
+
+```
+📊 macOS 環境預檢報告
+
+VM 軟件：[VMware Fusion ⚠️ / UTM ✅ / Parallels ✅ / 原生 Mac ✅ / 未知]
+顯示解析度：[1024×768 ⚠️ / 1280×800+ ✅]
+網絡連線：[✅ OK / ❌ 失敗]
+```
+
+**VMware Fusion 警告（偵測到 vmware 時必須顯示）：**
+
+```
+⚠️ VMware Fusion 已知限制：
+macOS guest 不支援 3D 加速，解析度通常鎖死 1024×768。
+這會導致瀏覽器渲染問題，OAuth 登入頁面可能無法正常顯示。
+
+建議方案：
+A. 繼續安裝，OAuth 改用 API key 模式（不需要瀏覽器）
+   → 需要操作者從 console.anthropic.com 取得 API key（sk-ant-... 格式）
+B. 先切換 VM 軟件再繼續（推薦 UTM：免費、VirtIO GPU、動態解析度）
+   → 需要目標用戶重新建立 VM，耗時較長
+
+替代 VM 建議：
+• UTM（免費）：Mac App Store 搜索「UTM」，Intel Mac + Intel macOS guest 速度接近原生
+• Parallels Desktop（付費 $99/年）：最佳 macOS guest 支援，Retina 解析度完美
+```
+
+**⏸ 停頓節點 ①M（macOS VM 限定，偵測到 VMware 且解析度低時必問）：**
+
+用 AskUserQuestion 詢問：
+1. 繼續安裝，OAuth 使用 API key 方案？（記錄 `OAUTH_MODE=api_key`）
+2. 先切換 VM 軟件再繼續？
+
+記錄操作者選擇，在 Phase 3 的 onboard 步驟使用。
+
+**如解析度正常（≥ 1280×800）或使用 UTM / Parallels，直接跳過此停頓節點繼續。**
+
 ### 1.3 配置 NOPASSWD sudo（安裝期間免密碼）
 
 tmux 內執行 sudo 無法互動式輸入密碼，預先配置免密碼規則。
@@ -430,9 +484,48 @@ if [[ "$(uname -r)" =~ [Mm]icrosoft ]] && ! systemctl is-system-running &>/dev/n
 ```
 
 #### macOS（直接 SSH 執行，⚠️ 必須先完成 2.4 安裝 Homebrew）
+
+先嘗試 brew 路線，失敗自動切換 nvm（Ventura Tier 3 有已知 llvm patch bug）：
+
 ```bash
-sshpass -p "<密碼>" ssh <user>@<host> -p <port> \
-  "BREW_PREFIX=\$(/usr/bin/uname -m | grep -q arm64 && echo /opt/homebrew || echo /usr/local) && export PATH=\"\$BREW_PREFIX/bin:\$PATH\" && brew install node@24 git && brew link --overwrite node@24 && echo __DONE_2_3M_OK__"
+sshpass -p "<密碼>" ssh <user>@<host> -p <port> 'cat > /tmp/oc_step_2_3m.sh << '"'"'EOF'"'"'
+#!/bin/bash
+BREW_PREFIX=$(/usr/bin/uname -m | grep -q arm64 && echo /opt/homebrew || echo /usr/local)
+export PATH="$BREW_PREFIX/bin:$PATH"
+
+# 先嘗試 brew 路線
+echo "=== 嘗試 brew install node@24 git ==="
+if brew install node@24 git 2>&1 | tee /tmp/brew_node.log && brew link --overwrite node@24; then
+    echo "✅ brew 路線成功"
+else
+    echo "⚠️ brew 失敗，切換 nvm 備用路線..."
+    # nvm 備用路線（不依賴 llvm，直接下載預編譯 binary）
+    export NVM_DIR="$HOME/.nvm"
+    curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash
+    [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
+    nvm install 24
+    nvm use 24
+    # 建立 wrapper 讓 node 在全局 PATH 可用
+    cat > /usr/local/bin/oc << 'WRAPPER'
+#!/bin/bash
+export NVM_DIR="$HOME/.nvm"
+[ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
+exec openclaw "$@"
+WRAPPER
+    chmod +x /usr/local/bin/oc
+    echo "✅ nvm 路線成功，全局 wrapper 已建立：/usr/local/bin/oc"
+fi
+
+# git 單獨確認（如果 brew node 失敗，git 可能也沒裝）
+command -v git &>/dev/null || brew install git 2>/dev/null || echo "⚠️ git 未安裝（Xcode CLT 已內建 git，可繼續）"
+
+echo "✅ node: $(node --version 2>/dev/null || echo '未找到')"
+echo "✅ git: $(git --version 2>/dev/null || echo '未找到')"
+echo __DONE_2_3M_OK__
+EOF
+chmod +x /tmp/oc_step_2_3m.sh'
+
+sshpass -p "<密碼>" ssh <user>@<host> -p <port> "bash /tmp/oc_step_2_3m.sh"
 ```
 
 ### 2.4 安裝 Homebrew
@@ -657,19 +750,44 @@ echo __DONE_2_7_OK__
 **⏸ 停頓節點 ③**：用 AskUserQuestion 收集以下資訊：
 
 ```
-問題 1：AI Provider（install.sh 向導會問，預先收集加快流程）
-  - OpenAI（ChatGPT Plus OAuth 可直接用，不需要另買 API Key）
-  - Anthropic
-  - Google
-  - 其他（清單很長，有 30+ 個 provider）
-  - Skip for now（之後再設定）
+問題 0（必問）：AI 認證方式
+  OpenClaw 支援多種認證方式，請選擇最適合的：
 
-問題 2：API Key（如果暫時沒有，可選 Skip for now）
+  A. Anthropic API Key（推薦，最可靠）
+     → 需要從 console.anthropic.com 取得 API key（sk-ant-... 格式）
+     → 不需要瀏覽器，完全在終端完成
+
+  B. Claude Code CLI 憑證
+     → 目標機器已安裝並登入 claude-code 才可用
+     → 直接使用現有的 Anthropic OAuth token，不需要額外 key
+
+  C. 瀏覽器 OAuth（OpenAI ChatGPT / Anthropic / Google 等）
+     → 需要 VM 內瀏覽器可正常顯示（1.2M 預檢通過才建議）
+     → 如果 VM 有顯示問題，建議改用方案 A
+
+  D. Skip for now（跳過，之後用 openclaw onboard 單獨設定）
+
+  ⚠️ 如果 Phase 1.2M 偵測到 VMware + 低解析度，強烈建議選 A。
+
+問題 1：AI Provider（如選 A 或 C）
+  - Anthropic
+  - OpenAI（ChatGPT Plus OAuth 可直接用）
+  - Google
+  - 其他（共 30+ 個 provider）
+  - Skip for now
+
+問題 2：API Key（如選 A，必填；其他可選填）
 
 問題 3（可選）：Telegram Bot Token
   - 如果沒有 token，引導用戶去 @BotFather 建立新 Bot
   - 如果跳過，Phase 5 可單獨配對
 ```
+
+**根據問題 0 的回答，後續 3.1 執行方式有所不同：**
+- 選 A（API key）→ 跳過 install.sh TUI，直接執行 `openclaw onboard --anthropic-api-key <key> --accept-risk`
+- 選 B（Claude CLI）→ 執行 `openclaw onboard --auth-choice claude-cli --accept-risk`
+- 選 C（瀏覽器）→ 執行標準 install.sh TUI 向導
+- 選 D（跳過）→ 執行 `openclaw setup` + `openclaw gateway install`，onboard 留待 Phase 4
 
 ### 3.1 執行 install.sh
 
